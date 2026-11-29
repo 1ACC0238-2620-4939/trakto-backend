@@ -1,9 +1,12 @@
 package com.trakto.traktoroute.shared.infrastructure.documentation.openapi.configuration;
 
+import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Contact;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.info.License;
+import io.swagger.v3.oas.models.security.SecurityRequirement;
+import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -13,6 +16,9 @@ import java.util.List;
 
 @Configuration
 public class OpenApiConfiguration {
+
+    public static final String BEARER_SCHEME_NAME = "bearerAuth";
+
     @Value("${documentation.application.title}")
     String applicationName;
 
@@ -23,7 +29,7 @@ public class OpenApiConfiguration {
     String applicationVersion;
 
     @Bean
-    public OpenAPI platformOpenApi(){
+    public OpenAPI platformOpenApi() {
         return new OpenAPI()
                 .info(new Info()
                         .title(this.applicationName)
@@ -35,10 +41,14 @@ public class OpenApiConfiguration {
                         .license(new License()
                                 .name("Apache 2.0")
                                 .url("https://www.apache.org/licenses/LICENSE-2.0.html")))
-                .servers(List.of(
-                        new Server()
-                                //.url("http://localhost:8080")
-                                //.description("Local Development Environment")));
-                                .url("/")));          
+                .servers(List.of(new Server().url("/")))
+                .components(new Components()
+                        .addSecuritySchemes(BEARER_SCHEME_NAME, new SecurityScheme()
+                                .name(BEARER_SCHEME_NAME)
+                                .type(SecurityScheme.Type.HTTP)
+                                .scheme("bearer")
+                                .bearerFormat("JWT")
+                                .description("JWT Bearer token obtained from /api/v1/iam/sign-in or /api/v1/iam/sign-up")))
+                .addSecurityItem(new SecurityRequirement().addList(BEARER_SCHEME_NAME));
     }
 }

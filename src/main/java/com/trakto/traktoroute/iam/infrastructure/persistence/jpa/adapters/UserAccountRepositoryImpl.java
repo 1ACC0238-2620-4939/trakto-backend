@@ -1,11 +1,13 @@
 package com.trakto.traktoroute.iam.infrastructure.persistence.jpa.adapters;
 
 import com.trakto.traktoroute.iam.domain.model.aggregates.UserAccount;
+import com.trakto.traktoroute.iam.domain.model.enums.UserRole;
 import com.trakto.traktoroute.iam.domain.repositories.UserAccountRepository;
 import com.trakto.traktoroute.iam.infrastructure.persistence.jpa.entities.UserAccountPersistenceEntity;
 import com.trakto.traktoroute.iam.infrastructure.persistence.jpa.repositories.UserAccountJpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -27,6 +29,9 @@ public class UserAccountRepositoryImpl implements UserAccountRepository {
         entity.setPasswordHash(userAccount.getPasswordHash());
         entity.setFullName(userAccount.getFullName());
         entity.setRole(userAccount.getRole());
+        entity.setOrganizationId(userAccount.getOrganizationId());
+        entity.setOrganizationName(userAccount.getOrganizationName());
+        entity.setDemoPin(userAccount.getDemoPin());
         entity.setActive(userAccount.isActive());
         UserAccountPersistenceEntity saved = jpaRepository.save(entity);
         return toDomain(saved);
@@ -43,6 +48,16 @@ public class UserAccountRepositoryImpl implements UserAccountRepository {
     }
 
     @Override
+    public Optional<UserAccount> findByDemoPin(String demoPin) {
+        return jpaRepository.findByDemoPin(demoPin).map(UserAccountRepositoryImpl::toDomain);
+    }
+
+    @Override
+    public List<UserAccount> findByRole(UserRole role) {
+        return jpaRepository.findByRole(role).stream().map(UserAccountRepositoryImpl::toDomain).toList();
+    }
+
+    @Override
     public boolean existsByEmail(String email) {
         return jpaRepository.existsByEmail(email);
     }
@@ -54,6 +69,9 @@ public class UserAccountRepositoryImpl implements UserAccountRepository {
                 entity.getPasswordHash(),
                 entity.getFullName(),
                 entity.getRole(),
+                entity.getOrganizationId(),
+                entity.getOrganizationName(),
+                entity.getDemoPin(),
                 entity.isActive()
         );
     }

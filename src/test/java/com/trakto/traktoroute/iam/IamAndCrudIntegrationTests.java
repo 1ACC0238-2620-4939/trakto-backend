@@ -3,6 +3,7 @@ package com.trakto.traktoroute.iam;
 import com.trakto.traktoroute.routes.domain.model.valueobjects.GeoPoint;
 import com.trakto.traktoroute.routes.domain.model.valueobjects.RouteResult;
 import com.trakto.traktoroute.routes.domain.port.gateway.RoutingGateway;
+import com.trakto.traktoroute.shared.infrastructure.seed.DemoDataSeeder;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -17,6 +18,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -50,9 +52,23 @@ class IamAndCrudIntegrationTests {
                 .build();
     }
 
+    @SuppressWarnings("unchecked")
+    private String loginWithDemoPin(String pin) {
+        Map<String, Object> body = client().post()
+                .uri("/api/v1/iam/demo-pin")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("pin", pin))
+                .retrieve()
+                .body(Map.class);
+        assertNotNull(body);
+        String token = (String) body.get("token");
+        assertNotNull(token);
+        return token;
+    }
+
     @Test
     @SuppressWarnings("unchecked")
-    void healthAndOpenApiDocsRespond200() {
+    void healthOpenApiSecuritySchemeAnd401WithoutJwtWork() {
         Map<String, Object> health = client().get()
                 .uri("/api/v1/health")
                 .retrieve()
@@ -65,34 +81,54 @@ class IamAndCrudIntegrationTests {
                 .retrieve()
                 .body(String.class);
         assertNotNull(openApi);
-        assertTrue(openApi.contains("/api/v1/iam/sign-up"));
-        assertTrue(openApi.contains("/api/v1/trips"));
+        assertTrue(openApi.contains("bearerAuth"));
+        assertTrue(openApi.contains("/api/v1/incidents"));
+        assertTrue(openApi.contains("/api/v1/trips/metrics"));
+
+        // Operational endpoints MUST reject unauthenticated access with 401
+        var exTrips = assertThrows(HttpClientErrorException.class, () -> client().get()
+                .uri("/api/v1/trips").retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.UNAUTHORIZED, exTrips.getStatusCode());
+
+        var exVehicles = assertThrows(HttpClientErrorException.class, () -> client().get()
+                .uri("/api/v1/vehicles").retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.UNAUTHORIZED, exVehicles.getStatusCode());
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void iamSignUpSignInAndMeFlowWorksAndRejectsInvalidAccess() {
-        String email = "qa-" + UUID.randomUUID() + "@trakto.pe";
+    void iamSignUpRejectsAdminSelfAssignmentAndEnforcesCredentials() {
+        // 1. Public sign-up cannot self-assign ADMIN
+        var adminEx = assertThrows(HttpClientErrorException.class, () -> client().post()
+                .uri("/api/v1/iam/sign-up")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of(
+                        "email", "admin-" + UUID.randomUUID() + "@trakto.pe",
+                        "password", "StrongPass2026!",
+                        "fullName", "Intento Admin",
+                        "role", "ADMIN"
+                ))
+                .retrieve()
+                .toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, adminEx.getStatusCode());
 
-        // 1. Sign-up returns 201 + JWT
-        var signUpResponse = client().post()
+        // 2. Valid OPERATOR sign-up + duplicate 409 + sign-in + /me + /profiles/me
+        String email = "qa-" + UUID.randomUUID() + "@trakto.pe";
+        var signUp = client().post()
                 .uri("/api/v1/iam/sign-up")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of(
                         "email", email,
                         "password", "TraktoTest2026!",
                         "fullName", "Operador QA Trakto",
-                        "role", "OPERATOR"
+                        "role", "OPERATOR",
+                        "organizationName", "Transportes QA SAC"
                 ))
                 .retrieve()
                 .toEntity(Map.class);
-        assertEquals(HttpStatus.CREATED, signUpResponse.getStatusCode());
-        assertNotNull(signUpResponse.getBody());
-        String token = (String) signUpResponse.getBody().get("token");
-        assertNotNull(token);
-        assertFalse(token.isBlank());
+        assertEquals(HttpStatus.CREATED, signUp.getStatusCode());
+        String token = (String) signUp.getBody().get("token");
 
-        // 2. Duplicate sign-up returns 409 Conflict
         var conflictEx = assertThrows(HttpClientErrorException.class, () -> client().post()
                 .uri("/api/v1/iam/sign-up")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -106,144 +142,251 @@ class IamAndCrudIntegrationTests {
                 .toBodilessEntity());
         assertEquals(HttpStatus.CONFLICT, conflictEx.getStatusCode());
 
-        // 3. Sign-in with wrong password returns 401 Unauthorized
-        var badCredsEx = assertThrows(HttpClientErrorException.class, () -> client().post()
+        var badCreds = assertThrows(HttpClientErrorException.class, () -> client().post()
                 .uri("/api/v1/iam/sign-in")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("email", email, "password", "WrongPass999!"))
                 .retrieve()
                 .toBodilessEntity());
-        assertEquals(HttpStatus.UNAUTHORIZED, badCredsEx.getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, badCreds.getStatusCode());
 
-        // 4. Sign-in with valid password returns 200 OK + JWT
-        var signInResponse = client().post()
-                .uri("/api/v1/iam/sign-in")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("email", email, "password", "TraktoTest2026!"))
-                .retrieve()
-                .toEntity(Map.class);
-        assertEquals(HttpStatus.OK, signInResponse.getStatusCode());
-        String signInToken = (String) signInResponse.getBody().get("token");
-        assertNotNull(signInToken);
-
-        // 5. /me without token returns 401
-        var unauthEx = assertThrows(HttpClientErrorException.class, () -> client().get()
-                .uri("/api/v1/iam/me")
-                .retrieve()
-                .toBodilessEntity());
-        assertEquals(HttpStatus.UNAUTHORIZED, unauthEx.getStatusCode());
-
-        // 6. /me with valid Bearer JWT returns 200
         Map<String, Object> me = client().get()
                 .uri("/api/v1/iam/me")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + signInToken)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .retrieve()
                 .body(Map.class);
-        assertNotNull(me);
         assertEquals(email, me.get("email"));
-        assertEquals("OPERATOR", me.get("role"));
+
+        // Own profile GET & PATCH (US03, US04)
+        Map<String, Object> myProfile = client().get()
+                .uri("/api/v1/profiles/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .retrieve()
+                .body(Map.class);
+        assertNotNull(myProfile.get("profileId"));
+
+        Map<String, Object> updatedProfile = client().patch()
+                .uri("/api/v1/profiles/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("givenNames", "Carlos Editado", "paternalSurname", "Mendoza", "maternalSurname", "Vega"))
+                .retrieve()
+                .body(Map.class);
+        assertEquals("Carlos Editado", updatedProfile.get("givenNames"));
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void endToEndCrudAcrossFleetProfilesTripsAndTrackingWorks() {
-        // 1. Create Profile
-        var profileRes = client().post()
-                .uri("/api/v1/profiles")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of(
-                        "userReferenceId", UUID.randomUUID().toString(),
-                        "givenNames", "Carlos",
-                        "paternalSurname", "Mendoza",
-                        "maternalSurname", "Quispe"
-                ))
-                .retrieve()
-                .toEntity(Map.class);
-        assertEquals(HttpStatus.CREATED, profileRes.getStatusCode());
-        String profileId = String.valueOf(profileRes.getBody().get("profileId"));
+    void crossTenantClientIsolationAndRoleSeparationAreStrictlyEnforced() {
+        String andinaToken = loginWithDemoPin("2026");
+        String pacificoToken = loginWithDemoPin("7777");
 
-        // 2. Create Driver linked to Profile (validates Profile ACL)
+        // Andina sees ONLY Andina trips
+        List<Map<String, Object>> andinaTrips = client().get()
+                .uri("/api/v1/trips")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve()
+                .body(List.class);
+        assertNotNull(andinaTrips);
+        assertFalse(andinaTrips.isEmpty());
+        assertTrue(andinaTrips.stream().allMatch(t ->
+                DemoDataSeeder.CLIENT_ANDINA_ORG_ID.toString().equals(String.valueOf(t.get("clientOrganizationId")))));
+
+        // Pacifico sees ONLY Pacifico trips
+        List<Map<String, Object>> pacificoTrips = client().get()
+                .uri("/api/v1/trips")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + pacificoToken)
+                .retrieve()
+                .body(List.class);
+        assertNotNull(pacificoTrips);
+        assertFalse(pacificoTrips.isEmpty());
+        String pacificoTripId = String.valueOf(pacificoTrips.get(0).get("tripId"));
+
+        // Andina CANNOT read Pacifico's trip, progress or events (US40 -> 403 Forbidden)
+        var forbiddenTrip = assertThrows(HttpClientErrorException.class, () -> client().get()
+                .uri("/api/v1/trips/{id}", pacificoTripId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve()
+                .toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, forbiddenTrip.getStatusCode());
+
+        var forbiddenProgress = assertThrows(HttpClientErrorException.class, () -> client().get()
+                .uri("/api/v1/trips/{id}/progress", pacificoTripId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve()
+                .toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, forbiddenProgress.getStatusCode());
+
+        // Client CANNOT mutate fleet/trips/incidents (403 Forbidden)
+        var forbiddenMutate = assertThrows(HttpClientErrorException.class, () -> client().post()
+                .uri("/api/v1/vehicles")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("plateNumber", "HCK-999", "capacity", 1000.0))
+                .retrieve()
+                .toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, forbiddenMutate.getStatusCode());
+
+        // Andina CAN read progress & events of its own trip
+        String andinaTripId = String.valueOf(andinaTrips.get(0).get("tripId"));
+        Map<String, Object> progress = client().get()
+                .uri("/api/v1/trips/{id}/progress", andinaTripId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve()
+                .body(Map.class);
+        assertNotNull(progress);
+        assertEquals(andinaTripId, String.valueOf(progress.get("tripId")));
+
+        List<?> events = client().get()
+                .uri("/api/v1/trips/{id}/events", andinaTripId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve()
+                .body(List.class);
+        assertNotNull(events);
+        assertFalse(events.isEmpty());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void supervisorEndToEndFlowAtomicDriverVehicleCrudIncidentsAndMetricsWork() {
+        String supToken = loginWithDemoPin("4939");
+        String andinaToken = loginWithDemoPin("2026");
+
+        // 1. Atomic Driver Registration from Android UI (solves 00:49:34-00:50:02)
         var driverRes = client().post()
-                .uri("/api/v1/drivers")
+                .uri("/api/v1/iam/register-driver")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of(
-                        "profileId", profileId,
-                        "licenseNumber", "Q" + Math.abs(UUID.randomUUID().hashCode() % 90000000 + 10000000)
+                        "givenNames", "Pedro",
+                        "paternalSurname", "Ramirez",
+                        "maternalSurname", "Soto",
+                        "licenseNumber", "Q" + (Math.abs(UUID.randomUUID().hashCode() % 80000000) + 10000000)
                 ))
                 .retrieve()
                 .toEntity(Map.class);
         assertEquals(HttpStatus.CREATED, driverRes.getStatusCode());
         String driverId = String.valueOf(driverRes.getBody().get("driverId"));
 
-        // 3. Create Vehicle + Update capacity + Deactivate + Activate (full CRUD lifecycle)
-        String plate = "TRK-" + (Math.abs(UUID.randomUUID().hashCode() % 900) + 100);
-        var vehicleRes = client().post()
+        // 2. Full Vehicle CRUD including safe DELETE on disposable unreferenced vehicle
+        String tempPlate = "TMP-" + (Math.abs(UUID.randomUUID().hashCode() % 899) + 100);
+        var tempVehicle = client().post()
                 .uri("/api/v1/vehicles")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("plateNumber", plate, "capacity", 1800.0))
+                .body(Map.of("plateNumber", tempPlate, "capacity", 5000.0))
                 .retrieve()
                 .toEntity(Map.class);
-        assertEquals(HttpStatus.CREATED, vehicleRes.getStatusCode());
-        String vehicleId = String.valueOf(vehicleRes.getBody().get("vehicleId"));
+        assertEquals(HttpStatus.CREATED, tempVehicle.getStatusCode());
+        String tempVehicleId = String.valueOf(tempVehicle.getBody().get("vehicleId"));
 
-        var updatedCap = client().patch()
-                .uri("/api/v1/vehicles/{id}/capacity", vehicleId)
+        var delRes = client().delete()
+                .uri("/api/v1/vehicles/{id}", tempVehicleId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
+                .retrieve()
+                .toBodilessEntity();
+        assertEquals(HttpStatus.NO_CONTENT, delRes.getStatusCode());
+
+        // Create vehicle to assign to a trip -> DELETE must fail with 409 Conflict!
+        String activePlate = "TRK-" + (Math.abs(UUID.randomUUID().hashCode() % 899) + 100);
+        var activeVehicle = client().post()
+                .uri("/api/v1/vehicles")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("capacity", 2200.5))
+                .body(Map.of("plateNumber", activePlate, "capacity", 14000.0))
                 .retrieve()
                 .toEntity(Map.class);
-        assertEquals(HttpStatus.OK, updatedCap.getStatusCode());
+        String vehicleId = String.valueOf(activeVehicle.getBody().get("vehicleId"));
 
-        // 4. Create Trip (exercises Fleet ACL + Routes ACL test double)
+        // 3. Create Trip for Logistica Andina SAC -> Start -> Report Incident -> Resolve -> Complete
         Instant now = Instant.now();
         var tripRes = client().post()
                 .uri("/api/v1/trips")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of(
-                        "driverId", driverId,
-                        "vehicleId", vehicleId,
-                        "originAddress", "Callao, Lima",
-                        "originLatitude", -12.0566,
-                        "originLongitude", -77.1181,
-                        "destinationAddress", "Miraflores, Lima",
-                        "destinationLatitude", -12.1211,
-                        "destinationLongitude", -77.0293,
-                        "scheduledAt", now.plusSeconds(300).toString(),
-                        "calculatedAt", now.toString()
+                .body(Map.ofEntries(
+                        Map.entry("driverId", driverId),
+                        Map.entry("vehicleId", vehicleId),
+                        Map.entry("clientOrganizationId", DemoDataSeeder.CLIENT_ANDINA_ORG_ID.toString()),
+                        Map.entry("clientOrganizationName", "Logistica Andina SAC"),
+                        Map.entry("originAddress", "Callao, Lima"),
+                        Map.entry("originLatitude", -12.0566),
+                        Map.entry("originLongitude", -77.1181),
+                        Map.entry("destinationAddress", "Miraflores, Lima"),
+                        Map.entry("destinationLatitude", -12.1211),
+                        Map.entry("destinationLongitude", -77.0293),
+                        Map.entry("scheduledAt", now.plusSeconds(300).toString()),
+                        Map.entry("calculatedAt", now.toString())
                 ))
                 .retrieve()
                 .toEntity(Map.class);
         assertEquals(HttpStatus.CREATED, tripRes.getStatusCode());
         String tripId = String.valueOf(tripRes.getBody().get("tripId"));
 
-        // 5. GET Trip by ID returns 200; unknown ID returns 404
-        var fetchedTrip = client().get()
-                .uri("/api/v1/trips/{id}", tripId)
-                .retrieve()
-                .toEntity(Map.class);
-        assertEquals(HttpStatus.OK, fetchedTrip.getStatusCode());
-
-        var notFoundEx = assertThrows(HttpClientErrorException.class, () -> client().get()
-                .uri("/api/v1/trips/{id}", UUID.randomUUID())
+        // Referenced vehicle CANNOT be physically deleted (409 Conflict)
+        var conflictDel = assertThrows(HttpClientErrorException.class, () -> client().delete()
+                .uri("/api/v1/vehicles/{id}", vehicleId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
                 .retrieve()
                 .toBodilessEntity());
-        assertEquals(HttpStatus.NOT_FOUND, notFoundEx.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, conflictDel.getStatusCode());
 
-        // 6. Start Trip (exercises Tracking ACL) -> Complete Trip
-        var startRes = client().patch()
+        // Start trip
+        client().patch()
                 .uri("/api/v1/trips/{id}/start", tripId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("startedAt", now.plusSeconds(600).toString()))
                 .retrieve()
                 .toBodilessEntity();
-        assertTrue(startRes.getStatusCode().is2xxSuccessful());
 
-        var completeRes = client().patch()
+        // Report Incident (US11/31) -> Update status (US34) -> Visible to Andina Client (US35/36)
+        var incRes = client().post()
+                .uri("/api/v1/incidents")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of(
+                        "tripId", tripId,
+                        "type", "PROBLEM",
+                        "title", "Revision de neumatico",
+                        "description", "Parada preventiva en kilometro 45."
+                ))
+                .retrieve()
+                .toEntity(Map.class);
+        assertEquals(HttpStatus.CREATED, incRes.getStatusCode());
+        String incidentId = String.valueOf(incRes.getBody().get("incidentId"));
+
+        var resolvedInc = client().patch()
+                .uri("/api/v1/incidents/{id}/status", incidentId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("status", "RESOLVED"))
+                .retrieve()
+                .body(Map.class);
+        assertEquals("RESOLVED", resolvedInc.get("status"));
+
+        Map<String, Object> clientSeenInc = client().get()
+                .uri("/api/v1/incidents/{id}", incidentId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve()
+                .body(Map.class);
+        assertEquals(incidentId, String.valueOf(clientSeenInc.get("incidentId")));
+
+        // Complete trip & verify metrics (US37)
+        client().patch()
                 .uri("/api/v1/trips/{id}/complete", tripId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("completedAt", now.plusSeconds(3600).toString()))
                 .retrieve()
                 .toBodilessEntity();
-        assertTrue(completeRes.getStatusCode().is2xxSuccessful());
+
+        Map<String, Object> metrics = client().get()
+                .uri("/api/v1/trips/metrics")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + supToken)
+                .retrieve()
+                .body(Map.class);
+        assertNotNull(metrics);
+        assertTrue(((Number) metrics.get("completed")).longValue() >= 2L);
     }
 }

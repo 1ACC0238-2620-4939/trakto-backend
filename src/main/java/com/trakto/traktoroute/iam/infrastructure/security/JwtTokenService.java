@@ -52,6 +52,8 @@ public class JwtTokenService {
                 .claim("email", user.getEmail())
                 .claim("role", user.getRole().name())
                 .claim("fullName", user.getFullName())
+                .claim("organizationId", user.getOrganizationId().toString())
+                .claim("organizationName", user.getOrganizationName())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiresAt))
                 .signWith(secretKey)
@@ -72,12 +74,29 @@ public class JwtTokenService {
             String email = claims.get("email", String.class);
             String role = claims.get("role", String.class);
             String fullName = claims.get("fullName", String.class);
-            return Optional.of(new AuthenticatedPrincipal(userId, email, role, fullName));
+            String orgIdStr = claims.get("organizationId", String.class);
+            UUID organizationId = orgIdStr != null ? UUID.fromString(orgIdStr) : userId;
+            String organizationName = claims.get("organizationName", String.class);
+            return Optional.of(new AuthenticatedPrincipal(userId, email, role, fullName, organizationId, organizationName));
         } catch (JwtException | IllegalArgumentException e) {
             return Optional.empty();
         }
     }
 
-    public record AuthenticatedPrincipal(UUID userId, String email, String role, String fullName) {
+    public record AuthenticatedPrincipal(
+            UUID userId,
+            String email,
+            String role,
+            String fullName,
+            UUID organizationId,
+            String organizationName
+    ) {
+        public boolean isOperator() {
+            return "OPERATOR".equalsIgnoreCase(role) || "ADMIN".equalsIgnoreCase(role);
+        }
+
+        public boolean isClient() {
+            return "CLIENT".equalsIgnoreCase(role);
+        }
     }
 }

@@ -32,6 +32,15 @@ public class UserAccountPersistenceEntity extends AuditableAbstractPersistenceEn
     @Column(name = "role", nullable = false, length = 32)
     private UserRole role;
 
+    @Column(name = "organization_id", nullable = false)
+    private UUID organizationId;
+
+    @Column(name = "organization_name", nullable = false, length = 160)
+    private String organizationName;
+
+    @Column(name = "demo_pin", length = 10)
+    private String demoPin;
+
     @Column(name = "active", nullable = false)
     private boolean active = true;
 }

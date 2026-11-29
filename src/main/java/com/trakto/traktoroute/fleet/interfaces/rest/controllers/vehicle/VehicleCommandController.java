@@ -31,10 +31,16 @@ import java.util.UUID;
 public class VehicleCommandController {
 
     private final VehicleCommandService vehicleCommandService;
+    private final com.trakto.traktoroute.fleet.infrastructure.persistence.jpa.repositories.vehicle.VehiclePersistenceRepository vehiclePersistenceRepository;
+    private final com.trakto.traktoroute.trip.infrastructure.persistence.jpa.repositories.TripPersistenceRepository tripPersistenceRepository;
 
     public VehicleCommandController(
-            VehicleCommandService vehicleCommandService) {
+            VehicleCommandService vehicleCommandService,
+            com.trakto.traktoroute.fleet.infrastructure.persistence.jpa.repositories.vehicle.VehiclePersistenceRepository vehiclePersistenceRepository,
+            com.trakto.traktoroute.trip.infrastructure.persistence.jpa.repositories.TripPersistenceRepository tripPersistenceRepository) {
         this.vehicleCommandService = vehicleCommandService;
+        this.vehiclePersistenceRepository = vehiclePersistenceRepository;
+        this.tripPersistenceRepository = tripPersistenceRepository;
     }
 
     @PostMapping
@@ -160,5 +166,30 @@ public class VehicleCommandController {
                 VehicleResponseFromEntityAssembler::toResponse,
                 HttpStatus.OK
         );
+    }
+
+    @DeleteMapping("/{vehicleId}")
+    @Operation(
+            summary = "Delete an unreferenced vehicle",
+            description = "Safely deletes a test/unreferenced vehicle. Rejects deletion with 409 Conflict if referenced by any trip."
+    )
+    public ResponseEntity<?> deleteVehicle(@PathVariable("vehicleId") UUID vehicleId) {
+        var fleetVehicleId = new com.trakto.traktoroute.fleet.domain.model.valueobjects.vehicle.VehicleId(vehicleId);
+        var entityOpt = vehiclePersistenceRepository.findByVehicleId(fleetVehicleId);
+        if (entityOpt.isEmpty()) {
+            return ErrorResponseAssembler.toErrorResponseFromApplicationError(
+                    ApplicationError.notFound("Vehicle", vehicleId.toString())
+            );
+        }
+        boolean referencedByTrip = tripPersistenceRepository.existsByVehicleId(
+                new com.trakto.traktoroute.trip.domain.model.valueobjects.VehicleId(vehicleId)
+        );
+        if (referencedByTrip) {
+            return ErrorResponseAssembler.toErrorResponseFromApplicationError(
+                    ApplicationError.conflict("Vehicle", "Cannot delete vehicle referenced by existing trips; deactivate it instead")
+            );
+        }
+        vehiclePersistenceRepository.delete(entityOpt.get());
+        return ResponseEntity.noContent().build();
     }
 }
