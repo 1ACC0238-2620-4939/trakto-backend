@@ -4,6 +4,7 @@ import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.rpc.FixedHeaderProvider;
 import com.google.maps.routing.v2.RoutesClient;
 import com.google.maps.routing.v2.RoutesSettings;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -12,6 +13,7 @@ import java.time.Duration;
 import java.util.Map;
 
 @Configuration
+@ConditionalOnProperty(name = "trakto.routing.provider", havingValue = "google")
 public class GoogleMapsConfiguration {
 
     private static final String ROUTES_FIELD_MASK =

@@ -1,5 +1,6 @@
 package com.trakto.traktoroute.trip.interfaces.rest.controllers;
 
+import com.trakto.traktoroute.shared.interfaces.rest.transform.ResponseEntityAssembler;
 import com.trakto.traktoroute.trip.application.queries.GetAllTripsQuery;
 import com.trakto.traktoroute.trip.application.queries.GetTripByIdQuery;
 import com.trakto.traktoroute.trip.application.queries.GetTripsByStatusQuery;
@@ -10,6 +11,7 @@ import com.trakto.traktoroute.trip.interfaces.rest.resources.responses.TripRespo
 import com.trakto.traktoroute.trip.interfaces.rest.transform.TripResponseFromEntityAssembler;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -49,15 +51,17 @@ public class TripQueryController {
             summary = "Get trip by ID",
             description = "Returns a specific trip using its unique identifier"
     )
-    public ResponseEntity<TripResponse> getTripById(
+    public ResponseEntity<?> getTripById(
             @PathVariable UUID tripId
     ) {
         var query = new GetTripByIdQuery(new TripId(tripId));
 
         var trip = tripQueryService.handle(query);
 
-        return ResponseEntity.ok(
-                TripResponseFromEntityAssembler.toResponse(trip)
+        return ResponseEntityAssembler.toResponseEntityFromResult(
+                trip,
+                TripResponseFromEntityAssembler::toResponse,
+                HttpStatus.OK
         );
     }
 
