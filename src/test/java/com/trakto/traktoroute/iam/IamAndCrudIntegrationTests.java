@@ -284,6 +284,33 @@ class IamAndCrudIntegrationTests {
         String andinaToken = loginWithDemoPin("2026");
         String pacificoToken = loginWithDemoPin("7777");
 
+        Map<?, ?> pacificoProfile = client().get().uri("/api/v1/profiles/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + pacificoToken)
+                .retrieve().body(Map.class);
+        assertNotNull(pacificoProfile.get("profileId"));
+        var crossProfile = assertThrows(HttpClientErrorException.class, () -> client().get()
+                .uri("/api/v1/profiles/{id}", pacificoProfile.get("profileId"))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, crossProfile.getStatusCode());
+        var allProfiles = assertThrows(HttpClientErrorException.class, () -> client().get()
+                .uri("/api/v1/profiles")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, allProfiles.getStatusCode());
+        var crossUserProfile = assertThrows(HttpClientErrorException.class, () -> client().get()
+                .uri("/api/v1/profiles/users/{id}", pacificoProfile.get("userReferenceId"))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, crossUserProfile.getStatusCode());
+        var crossProfileUpdate = assertThrows(HttpClientErrorException.class, () -> client().patch()
+                .uri("/api/v1/profiles/{id}/full-name", pacificoProfile.get("profileId"))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + andinaToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("givenNames", "Test", "paternalSurname", "Test", "maternalSurname", "Test"))
+                .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, crossProfileUpdate.getStatusCode());
+
         // Andina sees ONLY Andina trips
         List<Map<String, Object>> andinaTrips = client().get()
                 .uri("/api/v1/trips")
