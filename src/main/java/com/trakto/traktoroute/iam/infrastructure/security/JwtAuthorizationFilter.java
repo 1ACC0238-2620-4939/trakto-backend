@@ -89,6 +89,16 @@ public class JwtAuthorizationFilter extends OncePerRequestFilter {
                     }
                     RequestAuthContext.set(principal);
 
+                    // Legacy profile endpoints do not enforce tenant ownership. Clients
+                    // must use /profiles/me, which resolves the authenticated user.
+                    if ("CLIENT".equalsIgnoreCase(principal.role())
+                            && (path.equals("/api/v1/profiles") || path.startsWith("/api/v1/profiles/"))
+                            && !path.equals("/api/v1/profiles/me")) {
+                        writeError(response, HttpServletResponse.SC_FORBIDDEN, "FORBIDDEN",
+                                "Clients can access only their own profile");
+                        return;
+                    }
+
                     // Enforce role separation: CLIENT cannot mutate carrier operational resources
                     if ("CLIENT".equalsIgnoreCase(principal.role())
                             && !"GET".equalsIgnoreCase(method)
