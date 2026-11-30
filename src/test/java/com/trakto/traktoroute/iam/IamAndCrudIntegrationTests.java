@@ -4,6 +4,9 @@ import com.trakto.traktoroute.routes.domain.model.valueobjects.GeoPoint;
 import com.trakto.traktoroute.routes.domain.model.valueobjects.RouteResult;
 import com.trakto.traktoroute.routes.domain.port.gateway.RoutingGateway;
 import com.trakto.traktoroute.shared.infrastructure.seed.DemoDataSeeder;
+import com.trakto.traktoroute.iam.infrastructure.persistence.jpa.repositories.UserAccountJpaRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.trakto.traktoroute.iam.domain.model.enums.UserRole;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -28,6 +31,38 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(IamAndCrudIntegrationTests.TestDoubleRoutingConfig.class)
 class IamAndCrudIntegrationTests {
+
+    @Autowired UserAccountJpaRepository accountRepository;
+
+    @Test
+    void jwtIsRejectedWhenAccountIsDeactivated() {
+        String email = "inactive-" + UUID.randomUUID() + "@example.test";
+        Map<?, ?> created = client().post().uri("/api/v1/iam/sign-up")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("email", email, "password", "LocalTest123!", "fullName", "Test User",
+                        "role", "CLIENT", "acceptTerms", true, "termsVersion", "2026-11-29-v1", "termsLanguage", "en_US"))
+                .retrieve().body(Map.class);
+        assertNotNull(created);
+        String token = (String) created.get("token");
+        var account = accountRepository.findByEmail(email).orElseThrow();
+        account.setActive(false);
+        accountRepository.saveAndFlush(account);
+        var ex = assertThrows(HttpClientErrorException.class, () -> client().get().uri("/api/v1/trips")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
+        account.setActive(true);
+        account.setRole(UserRole.OPERATOR);
+        accountRepository.saveAndFlush(account);
+        var staleRole = assertThrows(HttpClientErrorException.class, () -> client().get().uri("/api/v1/trips")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.UNAUTHORIZED, staleRole.getStatusCode());
+        account.setRole(UserRole.CLIENT);
+        account.setOrganizationId(UUID.randomUUID());
+        accountRepository.saveAndFlush(account);
+        var staleOrganization = assertThrows(HttpClientErrorException.class, () -> client().get().uri("/api/v1/trips")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.UNAUTHORIZED, staleOrganization.getStatusCode());
+    }
 
     @LocalServerPort
     private int port;

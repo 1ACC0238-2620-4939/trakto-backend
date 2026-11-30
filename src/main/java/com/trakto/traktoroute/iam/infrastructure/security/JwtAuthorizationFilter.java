@@ -14,6 +14,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.Set;
+import com.trakto.traktoroute.iam.domain.repositories.UserAccountRepository;
+import java.util.Objects;
 
 /**
  * Enforces JWT Bearer authentication on all operational /api/v1/** endpoints
@@ -42,12 +44,15 @@ public class JwtAuthorizationFilter extends OncePerRequestFilter {
 
     private final JwtTokenService jwtTokenService;
     private final boolean enforceAuth;
+    private final UserAccountRepository accounts;
 
     public JwtAuthorizationFilter(
             JwtTokenService jwtTokenService,
+            UserAccountRepository accounts,
             @Value("${trakto.security.enforce-auth:true}") boolean enforceAuth
     ) {
         this.jwtTokenService = jwtTokenService;
+        this.accounts = accounts;
         this.enforceAuth = enforceAuth;
     }
 
@@ -75,6 +80,13 @@ public class JwtAuthorizationFilter extends OncePerRequestFilter {
                 var principalOpt = jwtTokenService.parseToken(token);
                 if (principalOpt.isPresent()) {
                     var principal = principalOpt.get();
+                    var account = accounts.findById(principal.userId());
+                    if (account.isEmpty() || !account.get().isActive()
+                            || !account.get().getRole().name().equals(principal.role())
+                            || !Objects.equals(account.get().getOrganizationId(), principal.organizationId())) {
+                        writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "UNAUTHORIZED", "Account is inactive or session is no longer valid");
+                        return;
+                    }
                     RequestAuthContext.set(principal);
 
                     // Enforce role separation: CLIENT cannot mutate carrier operational resources
