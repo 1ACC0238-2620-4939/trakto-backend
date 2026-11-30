@@ -6,10 +6,8 @@ import com.trakto.traktoroute.iam.application.commands.SignInCommand;
 import com.trakto.traktoroute.iam.application.services.IamCommandService;
 import com.trakto.traktoroute.iam.application.services.IamQueryService;
 import com.trakto.traktoroute.iam.application.services.TermsCatalog;
-import com.trakto.traktoroute.iam.infrastructure.persistence.jpa.entities.TermsAcceptanceEntity;
-import com.trakto.traktoroute.iam.infrastructure.persistence.jpa.repositories.TermsAcceptanceJpaRepository;
+import com.trakto.traktoroute.iam.application.services.TermsHistoryService;
 import org.springframework.transaction.annotation.Transactional;
-import java.time.Instant;
 import com.trakto.traktoroute.iam.domain.model.enums.UserRole;
 import com.trakto.traktoroute.iam.domain.repositories.UserAccountRepository;
 import com.trakto.traktoroute.shared.application.result.ApplicationError;
@@ -36,13 +34,13 @@ public class IamController {
     private final IamCommandService iamCommandService;
     private final IamQueryService iamQueryService;
     private final UserAccountRepository userAccountRepository;
-    private final TermsAcceptanceJpaRepository acceptances;
+    private final TermsHistoryService acceptances;
 
     public IamController(
             IamCommandService iamCommandService,
             IamQueryService iamQueryService,
             UserAccountRepository userAccountRepository,
-            TermsAcceptanceJpaRepository acceptances
+            TermsHistoryService acceptances
     ) {
         this.iamCommandService = iamCommandService;
         this.iamQueryService = iamQueryService;
@@ -77,7 +75,7 @@ public class IamController {
             );
         }
 
-        if (!Boolean.TRUE.equals(request.acceptTerms()) || !TermsCatalog.supports(request.termsVersion(), request.termsLanguage())) {
+        if (!Boolean.TRUE.equals(request.acceptTerms()) || !TermsCatalog.CURRENT.equals(request.termsVersion()) || !TermsCatalog.supports(request.termsVersion(), request.termsLanguage())) {
             return ResponseEntity.badRequest().body(Map.of("error", "Current terms must be accepted"));
         }
 
@@ -90,8 +88,8 @@ public class IamController {
                 request.organizationName(),
                 null
         ));
-        result.toOptional().ifPresent(auth -> acceptances.save(new TermsAcceptanceEntity(
-                auth.account().getId(), request.termsVersion(), request.termsLanguage(), Instant.now())));
+        result.toOptional().ifPresent(auth -> acceptances.acceptCurrent(
+                auth.account().getId(), request.termsVersion(), request.termsLanguage()));
 
         return ResponseEntityAssembler.toResponseEntityFromResult(
                 result,
@@ -111,9 +109,19 @@ public class IamController {
     public ResponseEntity<?> acceptedTerms(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         var user = iamQueryService.resolveAuthenticatedUser(authorization).toOptional();
         if (user.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        return acceptances.findById(user.get().getId().toString())
-                .<ResponseEntity<?>>map(a -> ResponseEntity.ok(Map.of("version", a.getVersion(), "language", a.getLanguage(), "acceptedAt", a.getAcceptedAt(), "text", TermsCatalog.text(a.getVersion(), a.getLanguage()))))
+        return acceptances.all(user.get().getId()).stream().findFirst()
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @GetMapping("/terms/history")
+    public ResponseEntity<?> termsHistory(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        var user = iamQueryService.resolveAuthenticatedUser(authorization).toOptional();
+        if (user.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        var history = acceptances.all(user.get().getId());
+        return ResponseEntity.ok(Map.of("currentVersion", TermsCatalog.CURRENT,
+                "requiresAcceptance", history.stream().noneMatch(a -> TermsCatalog.CURRENT.equals(a.version())),
+                "acceptances", history));
     }
 
     @PostMapping("/terms/accepted")
@@ -122,11 +130,10 @@ public class IamController {
                                           @RequestBody TermsRequest request) {
         var user = iamQueryService.resolveAuthenticatedUser(authorization).toOptional();
         if (user.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        if (!Boolean.TRUE.equals(request.acceptTerms()) || !TermsCatalog.supports(request.version(), request.language()))
+        if (!Boolean.TRUE.equals(request.acceptTerms()) || !TermsCatalog.CURRENT.equals(request.version()) || !TermsCatalog.supports(request.version(), request.language()))
             return ResponseEntity.badRequest().build();
-        String id = user.get().getId().toString();
-        if (acceptances.existsById(id)) return ResponseEntity.status(HttpStatus.CONFLICT).build();
-        acceptances.save(new TermsAcceptanceEntity(user.get().getId(), request.version(), request.language(), Instant.now()));
+        if (!acceptances.acceptCurrent(user.get().getId(), request.version(), request.language()))
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
         return ResponseEntity.noContent().build();
     }
 

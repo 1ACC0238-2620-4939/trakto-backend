@@ -33,6 +33,59 @@ import static org.junit.jupiter.api.Assertions.*;
 class IamAndCrudIntegrationTests {
 
     @Autowired UserAccountJpaRepository accountRepository;
+    @Autowired com.trakto.traktoroute.iam.infrastructure.persistence.jpa.repositories.TermsAcceptanceJpaRepository legacyTerms;
+    @Autowired com.trakto.traktoroute.iam.infrastructure.persistence.jpa.repositories.VersionedTermsAcceptanceJpaRepository versionedTerms;
+
+    @Test
+    void versionedTermsHistoryPreservesLegacyAndRejectsDuplicateOrUnknownVersions() {
+        String email = "terms-history-" + UUID.randomUUID() + "@example.test";
+        Map<?, ?> created = client().post().uri("/api/v1/iam/sign-up")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("email", email, "password", "LocalTest123!", "fullName", "Test User",
+                        "role", "CLIENT", "acceptTerms", true, "termsVersion", "2026-11-29-v1", "termsLanguage", "en_US"))
+                .retrieve().body(Map.class);
+        assertNotNull(created);
+        String auth = "Bearer " + created.get("token");
+        UUID uid = accountRepository.findByEmail(email).orElseThrow().getUserId();
+        String key = uid + "|2026-11-29-v1";
+        Map<?, ?> state = client().get().uri("/api/v1/iam/terms/history")
+                .header(HttpHeaders.AUTHORIZATION, auth).retrieve().body(Map.class);
+        assertNotNull(state);
+        assertEquals(false, state.get("requiresAcceptance"));
+        List<?> list = (List<?>) state.get("acceptances");
+        assertEquals(1, list.size());
+        assertEquals(64, ((String) ((Map<?, ?>) list.getFirst()).get("textSha256")).length());
+        var denied = assertThrows(HttpClientErrorException.class, () -> client().get().uri("/api/v1/iam/terms/history")
+                .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.UNAUTHORIZED, denied.getStatusCode());
+        // Isolated test fixture: simulate a legacy v1 account and a future-version row without publishing it.
+        var original = versionedTerms.findById(key).orElseThrow();
+        legacyTerms.saveAndFlush(new com.trakto.traktoroute.iam.infrastructure.persistence.jpa.entities.TermsAcceptanceEntity(
+                uid, original.getVersion(), original.getLanguage(), original.getAcceptedAt()));
+        versionedTerms.deleteById(key);
+        var duplicate = assertThrows(HttpClientErrorException.class, () -> client().post().uri("/api/v1/iam/terms/accepted")
+                .header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("acceptTerms", true, "version", "2026-11-29-v1", "language", "es_419"))
+                .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.CONFLICT, duplicate.getStatusCode());
+        var unknown = assertThrows(HttpClientErrorException.class, () -> client().post().uri("/api/v1/iam/terms/accepted")
+                .header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("acceptTerms", true, "version", "test-only-v2", "language", "en_US"))
+                .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.BAD_REQUEST, unknown.getStatusCode());
+        versionedTerms.saveAndFlush(new com.trakto.traktoroute.iam.infrastructure.persistence.jpa.entities.VersionedTermsAcceptanceEntity(
+                uid.toString(), "test-only-v2", "en_US", original.getAcceptedAt().plusSeconds(1), "0".repeat(64)));
+        state = client().get().uri("/api/v1/iam/terms/history").header(HttpHeaders.AUTHORIZATION, auth).retrieve().body(Map.class);
+        assertNotNull(state);
+        list = (List<?>) state.get("acceptances");
+        assertEquals(2, list.size());
+        var old = (Map<?, ?>) list.get(1);
+        assertEquals("2026-11-29-v1", old.get("version"));
+        assertEquals("en_US", old.get("language"));
+        assertNull(old.get("textSha256"));
+        assertEquals(1, versionedTerms.findByUserIdOrderByAcceptedAtDesc(uid.toString()).size());
+    }
+
 
     @Test
     void jwtIsRejectedWhenAccountIsDeactivated() {
