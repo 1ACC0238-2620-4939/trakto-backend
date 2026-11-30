@@ -1,18 +1,16 @@
-FROM maven:3.9-eclipse-temurin-25 AS build
-WORKDIR /app
-
-COPY pom.xml ./
-RUN mvn -B -ntp dependency:go-offline
-
-COPY src ./src
-RUN mvn -B -ntp -DskipTests package
+FROM eclipse-temurin:25-jdk AS build
+WORKDIR /workspace
+COPY .mvn/ .mvn/
+COPY mvnw pom.xml ./
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw && ./mvnw -B -DskipTests dependency:go-offline
+COPY src/ src/
+RUN ./mvnw -B -DskipTests package
 
 FROM eclipse-temurin:25-jre
 WORKDIR /app
-
-COPY --from=build --chown=10001:10001 /app/target/TraktoRoute-0.0.1-SNAPSHOT.jar /app/app.jar
-
+COPY --from=build --chown=10001:10001 /workspace/target/TraktoRoute-0.0.1-SNAPSHOT.jar /app/app.jar
 USER 10001:10001
-EXPOSE 10000
-
-ENTRYPOINT ["sh", "-c", "exec java -jar /app/app.jar --server.address=0.0.0.0 --server.port=${PORT:-10000}"]
+ENV PORT=8080
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=65.0 -XX:+UseSerialGC -Xss256k -Djava.security.egd=file:/dev/./urandom"
+EXPOSE 8080
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar --server.address=0.0.0.0 --server.port=${PORT:-8080}"]

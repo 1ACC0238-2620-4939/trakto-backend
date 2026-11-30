@@ -38,6 +38,15 @@ public class TripPersistenceEntity extends AuditableAbstractPersistenceEntity {
     @Column(name = "vehicle_id", nullable = false)
     private VehicleId vehicleId;
 
+    @Column(name = "carrier_organization_id")
+    private java.util.UUID carrierOrganizationId;
+
+    @Column(name = "client_organization_id")
+    private java.util.UUID clientOrganizationId;
+
+    @Column(name = "client_organization_name", length = 160)
+    private String clientOrganizationName;
+
     @Embedded
     @AttributeOverrides({
             @AttributeOverride(

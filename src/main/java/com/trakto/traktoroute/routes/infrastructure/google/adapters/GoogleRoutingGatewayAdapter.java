@@ -7,12 +7,14 @@ import com.trakto.traktoroute.routes.domain.model.valueobjects.GeoPoint;
 import com.trakto.traktoroute.routes.domain.model.valueobjects.RouteResult;
 import com.trakto.traktoroute.routes.domain.port.gateway.RoutingGateway;
 import com.trakto.traktoroute.routes.infrastructure.google.assembler.GoogleRouteAssembler;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.Optional;
 
 @Component
+@ConditionalOnProperty(name = "trakto.routing.provider", havingValue = "google")
 public class GoogleRoutingGatewayAdapter implements RoutingGateway {
 
     private final RoutesClient routesClient;
