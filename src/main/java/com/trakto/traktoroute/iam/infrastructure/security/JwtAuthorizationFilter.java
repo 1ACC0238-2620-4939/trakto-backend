@@ -27,6 +27,7 @@ public class JwtAuthorizationFilter extends OncePerRequestFilter {
             "/api/v1/health",
             "/api/v1/iam/sign-up",
             "/api/v1/iam/sign-in",
+            "/api/v1/iam/terms/current",
             "/api/v1/iam/demo-pin"
     );
 

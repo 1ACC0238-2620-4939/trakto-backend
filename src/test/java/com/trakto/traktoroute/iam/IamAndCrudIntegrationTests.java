@@ -122,7 +122,8 @@ class IamAndCrudIntegrationTests {
                         "password", "TraktoTest2026!",
                         "fullName", "Operador QA Trakto",
                         "role", "OPERATOR",
-                        "organizationName", "Transportes QA SAC"
+                        "organizationName", "Transportes QA SAC",
+                        "acceptTerms", true, "termsVersion", "2026-11-29-v1", "termsLanguage", "es_419"
                 ))
                 .retrieve()
                 .toEntity(Map.class);
@@ -136,11 +137,25 @@ class IamAndCrudIntegrationTests {
                         "email", email,
                         "password", "TraktoTest2026!",
                         "fullName", "Operador QA Trakto",
-                        "role", "OPERATOR"
+                        "role", "OPERATOR", "acceptTerms", true,
+                        "termsVersion", "2026-11-29-v1", "termsLanguage", "es_419"
                 ))
                 .retrieve()
                 .toBodilessEntity());
         assertEquals(HttpStatus.CONFLICT, conflictEx.getStatusCode());
+
+        Map<?, ?> accepted = client().get().uri("/api/v1/iam/terms/accepted")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).retrieve().body(Map.class);
+        assertNotNull(accepted);
+        assertEquals("2026-11-29-v1", accepted.get("version"));
+        assertNotNull(accepted.get("acceptedAt"));
+
+        var noConsent = assertThrows(HttpClientErrorException.class, () -> client().post()
+                .uri("/api/v1/iam/sign-up").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("email", "no-consent-" + UUID.randomUUID() + "@example.org",
+                        "password", "StrongPass2026!", "fullName", "Test User", "role", "CLIENT"))
+                .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.BAD_REQUEST, noConsent.getStatusCode());
 
         var badCreds = assertThrows(HttpClientErrorException.class, () -> client().post()
                 .uri("/api/v1/iam/sign-in")

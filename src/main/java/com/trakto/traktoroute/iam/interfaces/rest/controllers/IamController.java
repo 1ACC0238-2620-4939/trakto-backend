@@ -5,6 +5,11 @@ import com.trakto.traktoroute.iam.application.commands.RegisterAccountCommand;
 import com.trakto.traktoroute.iam.application.commands.SignInCommand;
 import com.trakto.traktoroute.iam.application.services.IamCommandService;
 import com.trakto.traktoroute.iam.application.services.IamQueryService;
+import com.trakto.traktoroute.iam.application.services.TermsCatalog;
+import com.trakto.traktoroute.iam.infrastructure.persistence.jpa.entities.TermsAcceptanceEntity;
+import com.trakto.traktoroute.iam.infrastructure.persistence.jpa.repositories.TermsAcceptanceJpaRepository;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.Instant;
 import com.trakto.traktoroute.iam.domain.model.enums.UserRole;
 import com.trakto.traktoroute.iam.domain.repositories.UserAccountRepository;
 import com.trakto.traktoroute.shared.application.result.ApplicationError;
@@ -31,18 +36,22 @@ public class IamController {
     private final IamCommandService iamCommandService;
     private final IamQueryService iamQueryService;
     private final UserAccountRepository userAccountRepository;
+    private final TermsAcceptanceJpaRepository acceptances;
 
     public IamController(
             IamCommandService iamCommandService,
             IamQueryService iamQueryService,
-            UserAccountRepository userAccountRepository
+            UserAccountRepository userAccountRepository,
+            TermsAcceptanceJpaRepository acceptances
     ) {
         this.iamCommandService = iamCommandService;
         this.iamQueryService = iamQueryService;
         this.userAccountRepository = userAccountRepository;
+        this.acceptances = acceptances;
     }
 
     @PostMapping("/sign-up")
+    @Transactional
     @Operation(summary = "Register a new user account", description = "Registers OPERATOR (carrier supervisor) or CLIENT account; rejects privileged ADMIN self-assignment")
     @ApiResponse(responseCode = "201", description = "Account created with signed JWT")
     @ApiResponse(responseCode = "403", description = "Privileged role self-assignment forbidden")
@@ -68,6 +77,10 @@ public class IamController {
             );
         }
 
+        if (!Boolean.TRUE.equals(request.acceptTerms()) || !TermsCatalog.supports(request.termsVersion(), request.termsLanguage())) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Current terms must be accepted"));
+        }
+
         var result = iamCommandService.handle(new RegisterAccountCommand(
                 request.email(),
                 request.password(),
@@ -77,6 +90,8 @@ public class IamController {
                 request.organizationName(),
                 null
         ));
+        result.toOptional().ifPresent(auth -> acceptances.save(new TermsAcceptanceEntity(
+                auth.account().getId(), request.termsVersion(), request.termsLanguage(), Instant.now())));
 
         return ResponseEntityAssembler.toResponseEntityFromResult(
                 result,
@@ -84,6 +99,38 @@ public class IamController {
                 HttpStatus.CREATED
         );
     }
+
+    @GetMapping("/terms/current")
+    public ResponseEntity<?> currentTerms(@RequestParam(defaultValue = "en_US") String language) {
+        String text = TermsCatalog.text(TermsCatalog.CURRENT, language);
+        if (text == null) return ResponseEntity.badRequest().build();
+        return ResponseEntity.ok(Map.of("version", TermsCatalog.CURRENT, "language", language, "effectiveDate", "2026-11-29", "text", text));
+    }
+
+    @GetMapping("/terms/accepted")
+    public ResponseEntity<?> acceptedTerms(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        var user = iamQueryService.resolveAuthenticatedUser(authorization).toOptional();
+        if (user.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return acceptances.findById(user.get().getId().toString())
+                .<ResponseEntity<?>>map(a -> ResponseEntity.ok(Map.of("version", a.getVersion(), "language", a.getLanguage(), "acceptedAt", a.getAcceptedAt(), "text", TermsCatalog.text(a.getVersion(), a.getLanguage()))))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @PostMapping("/terms/accepted")
+    @Transactional
+    public ResponseEntity<?> acceptTerms(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                          @RequestBody TermsRequest request) {
+        var user = iamQueryService.resolveAuthenticatedUser(authorization).toOptional();
+        if (user.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        if (!Boolean.TRUE.equals(request.acceptTerms()) || !TermsCatalog.supports(request.version(), request.language()))
+            return ResponseEntity.badRequest().build();
+        String id = user.get().getId().toString();
+        if (acceptances.existsById(id)) return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        acceptances.save(new TermsAcceptanceEntity(user.get().getId(), request.version(), request.language(), Instant.now()));
+        return ResponseEntity.noContent().build();
+    }
+
+    public record TermsRequest(Boolean acceptTerms, String version, String language) {}
 
     @PostMapping("/sign-in")
     @Operation(summary = "Authenticate user", description = "Validates email/password and returns a signed JWT")
@@ -176,7 +223,7 @@ public class IamController {
         );
     }
 
-    public record SignUpRequest(String email, String password, String fullName, String role, String organizationName) {
+    public record SignUpRequest(String email, String password, String fullName, String role, String organizationName, Boolean acceptTerms, String termsVersion, String termsLanguage) {
     }
 
     public record SignInRequest(String email, String password) {
