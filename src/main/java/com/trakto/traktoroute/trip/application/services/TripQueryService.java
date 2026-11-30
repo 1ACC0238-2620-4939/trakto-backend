@@ -1,5 +1,7 @@
 package com.trakto.traktoroute.trip.application.services;
 
+import com.trakto.traktoroute.shared.application.result.ApplicationError;
+import com.trakto.traktoroute.shared.application.result.Result;
 import com.trakto.traktoroute.trip.application.queries.GetAllTripsQuery;
 import com.trakto.traktoroute.trip.application.queries.GetTripByIdQuery;
 import com.trakto.traktoroute.trip.application.queries.GetTripsByStatusQuery;
@@ -9,8 +11,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import com.trakto.traktoroute.shared.application.result.Result;
-import com.trakto.traktoroute.shared.application.result.ApplicationError;
 
 @Service
 @Transactional(readOnly = true)
@@ -25,7 +25,9 @@ public class TripQueryService {
     public Result<Trip, ApplicationError> handle(GetTripByIdQuery query) {
         return tripRepository.findById(query.tripId())
                 .<Result<Trip, ApplicationError>>map(Result::success)
-                .orElseGet(() -> Result.failure(ApplicationError.notFound("Trip", "Trip not found")));
+                .orElseGet(() -> Result.failure(
+                        ApplicationError.notFound("Trip", query.tripId().value().toString())
+                ));
     }
 
     public List<Trip> handle(GetAllTripsQuery query) {

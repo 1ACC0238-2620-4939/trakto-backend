@@ -59,6 +59,9 @@ public final class TripPersistenceAssembler {
                 entity.getTripId(),
                 entity.getDriverId(),
                 entity.getVehicleId(),
+                entity.getCarrierOrganizationId(),
+                entity.getClientOrganizationId(),
+                entity.getClientOrganizationName(),
                 toDomainLocation(entity.getOrigin()),
                 toDomainLocation(entity.getDestination()),
                 entity.getStatus(),
@@ -123,6 +126,9 @@ public final class TripPersistenceAssembler {
 
         entity.setDriverId(trip.getDriverId());
         entity.setVehicleId(trip.getVehicleId());
+        entity.setCarrierOrganizationId(trip.getCarrierOrganizationId());
+        entity.setClientOrganizationId(trip.getClientOrganizationId());
+        entity.setClientOrganizationName(trip.getClientOrganizationName());
         entity.setOrigin(toPersistenceLocation(trip.getOrigin()));
         entity.setDestination(toPersistenceLocation(trip.getDestination()));
         entity.setStatus(trip.getStatus());

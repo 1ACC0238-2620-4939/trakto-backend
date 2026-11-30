@@ -2,6 +2,7 @@ package com.trakto.traktoroute.trip.infrastructure.persistence.jpa.repositories;
 
 import com.trakto.traktoroute.trip.domain.model.enums.TripStatus;
 import com.trakto.traktoroute.trip.domain.model.valueobjects.TripId;
+import com.trakto.traktoroute.trip.domain.model.valueobjects.VehicleId;
 import com.trakto.traktoroute.trip.infrastructure.persistence.jpa.entities.TripPersistenceEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -16,4 +17,6 @@ public interface TripPersistenceRepository
     List<TripPersistenceEntity> findByStatus(TripStatus status);
 
     boolean existsByTripId(TripId tripId);
+
+    boolean existsByVehicleId(VehicleId vehicleId);
 }

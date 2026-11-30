@@ -41,6 +41,20 @@ public record ApplicationError(
                 reason);
     }
 
+    public static ApplicationError unauthorized(String context, String reason) {
+        return new ApplicationError(
+                "UNAUTHORIZED",
+                "Unauthorized: %s".formatted(context),
+                reason);
+    }
+
+    public static ApplicationError forbidden(String context, String reason) {
+        return new ApplicationError(
+                "FORBIDDEN",
+                "Forbidden: %s".formatted(context),
+                reason);
+    }
+
     public static ApplicationError unexpected(String context, String reason) {
         return new ApplicationError(
                 "UNEXPECTED_ERROR",
